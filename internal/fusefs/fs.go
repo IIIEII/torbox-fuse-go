@@ -36,6 +36,11 @@ type RootNode struct {
 	streamer *stream.StreamReader
 	cfg      *config.Config
 	tbClient *torbox.Client // needed for permalink URL construction
+
+	// onDirEnter is invoked when a directory is opened for reading.
+	// Used to trigger a debounced catalog refresh so new downloads
+	// appear without waiting for the periodic interval.
+	onDirEnter func()
 }
 
 // NewRootNode creates a RootNode with all required dependencies.
@@ -47,6 +52,12 @@ func NewRootNode(cat *catalog.Catalog, stateDB *state.DB, streamer *stream.Strea
 		cfg:      cfg,
 		tbClient: tbClient,
 	}
+}
+
+// SetOnDirEnter registers a callback invoked on every directory open
+// (Opendir). The callback is expected to be cheap and self-debouncing.
+func (r *RootNode) SetOnDirEnter(fn func()) {
+	r.onDirEnter = fn
 }
 
 // OnAdd is called when the FUSE mount is initialised. It walks the catalog
@@ -335,6 +346,16 @@ func (r *RootNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrO
 	return 0
 }
 
+// Opendir is called when the kernel opens the root directory for reading.
+// It fires the onDirEnter hook so browsing the mount can trigger a
+// (debounced) catalog refresh.
+func (r *RootNode) Opendir(ctx context.Context) syscall.Errno {
+	if r.onDirEnter != nil {
+		r.onDirEnter()
+	}
+	return 0
+}
+
 // Getxattr returns ENOATTR for extended attributes on the root node.
 func (r *RootNode) Getxattr(ctx context.Context, attr string, dest []byte) (uint32, syscall.Errno) {
 	return 0, errNoAttr
@@ -382,6 +403,15 @@ func (d *DirNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOu
 	out.Uid = d.cfg.UID
 	out.Gid = d.cfg.GID
 	out.Nlink = 2
+	return 0
+}
+
+// Opendir is called when the kernel opens a directory for reading.
+// It delegates to the root node's onDirEnter hook.
+func (d *DirNode) Opendir(ctx context.Context) syscall.Errno {
+	if d.root != nil && d.root.onDirEnter != nil {
+		d.root.onDirEnter()
+	}
 	return 0
 }
 

@@ -5,13 +5,6 @@ package main
 
 import (
 	"context"
-	"log/slog"
-	"os"
-	"os/signal"
-	"strconv"
-	"syscall"
-	"time"
-
 	"github.com/iiieii/torbox-fuse-go/internal/cache"
 	"github.com/iiieii/torbox-fuse-go/internal/catalog"
 	"github.com/iiieii/torbox-fuse-go/internal/config"
@@ -21,6 +14,13 @@ import (
 	"github.com/iiieii/torbox-fuse-go/internal/state"
 	"github.com/iiieii/torbox-fuse-go/internal/stream"
 	"github.com/iiieii/torbox-fuse-go/internal/torbox"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
 )
 
 func main() {
@@ -95,6 +95,27 @@ func main() {
 	// inode tree so newly added downloads appear in the mount immediately.
 	root := fusefs.NewRootNode(cat, stateDB, streamer, cfg, tbClient)
 	cat.SetOnRefresh(func() { root.SyncTree(context.Background()) })
+
+	// Refresh the catalog when a directory is opened, debounced to at most
+	// one refresh per DirRefreshMinInterval. This makes newly added TorBox
+	// downloads visible on the next directory listing instead of waiting
+	// for the periodic interval.
+	var dirRefreshMu sync.Mutex
+	var dirRefreshLast time.Time
+	root.SetOnDirEnter(func() {
+		dirRefreshMu.Lock()
+		if time.Since(dirRefreshLast) < cfg.DirRefreshMinInterval {
+			dirRefreshMu.Unlock()
+			return
+		}
+		dirRefreshLast = time.Now()
+		dirRefreshMu.Unlock()
+		go func() {
+			if err := cat.Refresh(context.Background()); err != nil && err != catalog.ErrRefreshInProgress {
+				slog.Warn("dir-enter catalog refresh", "err", err)
+			}
+		}()
+	})
 
 	// Background: refresh from API to replace stale DB data with live state.
 	// Runs in a goroutine so the FUSE mount is available immediately.

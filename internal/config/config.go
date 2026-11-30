@@ -20,6 +20,7 @@ type Config struct {
 	CDNURLCacheTTLSec      int
 	StreamMaxGlobalWindows int
 	CatalogRefreshInterval time.Duration
+	DirRefreshMinInterval  time.Duration
 	MetricsListenAddr      string
 	StateDBPath            string
 	LogLevel               string
@@ -103,6 +104,7 @@ func Load() (*Config, error) {
 		CDNURLCacheTTLSec:      envInt("FUSE_CDN_URL_CACHE_TTL_SEC", 300),
 		StreamMaxGlobalWindows: envInt("FUSE_STREAM_MAX_GLOBAL_WINDOWS", 16),
 		CatalogRefreshInterval: envDuration("CATALOG_REFRESH_INTERVAL", 3*time.Hour),
+		DirRefreshMinInterval:  envDuration("FUSE_DIR_REFRESH_MIN_INTERVAL", time.Minute),
 		MetricsListenAddr:      env("METRICS_LISTEN_ADDR", "127.0.0.1:9080"),
 		StateDBPath:            env("STATE_DB_PATH", "/config/state.db"),
 		LogLevel:               env("LOG_LEVEL", "info"),
