@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // DirEntry represents a named entry within a virtual directory.
@@ -20,6 +21,9 @@ type DirEntry struct {
 // "/movies/The Matrix", "/series/Breaking Bad/Season 1", etc.
 type Tree struct {
 	dirs map[string][]DirEntry
+	// dirTimes records the newest file creation time within each directory
+	// (including ancestors), used to sort directory entries newest-first.
+	dirTimes map[string]time.Time
 }
 
 // BuildTree constructs a virtual filesystem tree from a slice of Downloads.
@@ -46,12 +50,8 @@ func BuildTree(downloads []Download, allDir bool) *Tree {
 		t.addAllDir(downloads)
 	}
 	t.buildParentDirs()
-	// Sort every directory's entries alphabetically by name.
-	for p := range t.dirs {
-		sort.Slice(t.dirs[p], func(i, j int) bool {
-			return t.dirs[p][i].Name < t.dirs[p][j].Name
-		})
-	}
+	// Sort every directory's entries newest-first by file creation time.
+	t.sortEntries()
 	return t
 }
 
@@ -122,6 +122,7 @@ func (t *Tree) addDownload(d *Download) {
 			Name: filename,
 			File: f,
 		})
+		t.noteFileTime(dirPath, f.CreatedAt)
 	}
 }
 
@@ -200,6 +201,7 @@ func (t *Tree) addAllDir(downloads []Download) {
 				Name: filename,
 				File: f,
 			})
+			t.noteFileTime(dirPath, f.CreatedAt)
 		}
 	}
 }
@@ -244,4 +246,55 @@ func extractSeason(filename string) int {
 		}
 	}
 	return 1
+}
+
+// noteFileTime records ts as the newest known file time for dirPath and all
+// its ancestors, so parent directories can be sorted by their newest content.
+func (t *Tree) noteFileTime(dirPath string, ts time.Time) {
+	if ts.IsZero() {
+		return
+	}
+	if t.dirTimes == nil {
+		t.dirTimes = make(map[string]time.Time)
+	}
+	for {
+		if cur, ok := t.dirTimes[dirPath]; !ok || ts.After(cur) {
+			t.dirTimes[dirPath] = ts
+		}
+		parent := path.Dir(dirPath)
+		if parent == dirPath {
+			break
+		}
+		dirPath = parent
+	}
+}
+
+// entryTime returns the sort timestamp for a directory entry: the file's
+// creation time for leaves, or the newest descendant file time for dirs.
+func (t *Tree) entryTime(dirPath string, e DirEntry) time.Time {
+	if e.File != nil {
+		return e.File.CreatedAt
+	}
+	return t.dirTimes[path.Join(dirPath, e.Name)]
+}
+
+// sortEntries sorts every directory's entries newest-first by creation time,
+// falling back to alphabetical order for ties and unknown timestamps.
+func (t *Tree) sortEntries() {
+	for p := range t.dirs {
+		entries := t.dirs[p]
+		sort.SliceStable(entries, func(i, j int) bool {
+			ti, tj := t.entryTime(p, entries[i]), t.entryTime(p, entries[j])
+			if !ti.Equal(tj) {
+				return ti.After(tj)
+			}
+			return entries[i].Name < entries[j].Name
+		})
+	}
+}
+
+// DirTime returns the newest file creation time within the directory at p
+// (including all descendants). Returns the zero time if unknown.
+func (t *Tree) DirTime(p string) time.Time {
+	return t.dirTimes[path.Clean(p)]
 }

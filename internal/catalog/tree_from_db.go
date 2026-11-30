@@ -4,6 +4,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/iiieii/torbox-fuse-go/internal/state"
 )
@@ -40,6 +41,7 @@ func BuildTreeFromDB(records []state.FileRecord, allDir bool) *Tree {
 		dirPath := path.Dir(rec.Path)
 		fileName := path.Base(rec.Path)
 
+		createdAt, _ := time.Parse(time.RFC3339, rec.CreatedAt)
 		f := &File{
 			DownloadKind: DownloadKind(rec.DownloadKind),
 			DownloadID:   rec.DownloadID,
@@ -48,12 +50,14 @@ func BuildTreeFromDB(records []state.FileRecord, allDir bool) *Tree {
 			Size:         rec.Size,
 			MimeType:     "video/x-matroska", // placeholder; all DB records are video
 			// MediaType is not needed — the path already encodes classification.
+			CreatedAt: createdAt,
 		}
 
 		t.dirs[dirPath] = append(t.dirs[dirPath], DirEntry{
 			Name: fileName,
 			File: f,
 		})
+		t.noteFileTime(dirPath, f.CreatedAt)
 	}
 
 	// Build /all directory if enabled.
@@ -63,12 +67,8 @@ func BuildTreeFromDB(records []state.FileRecord, allDir bool) *Tree {
 
 	t.buildParentDirs()
 
-	// Sort every directory's entries alphabetically by name.
-	for p := range t.dirs {
-		sort.Slice(t.dirs[p], func(i, j int) bool {
-			return t.dirs[p][i].Name < t.dirs[p][j].Name
-		})
-	}
+	// Sort every directory's entries newest-first by file creation time.
+	t.sortEntries()
 
 	return t
 }
@@ -108,6 +108,7 @@ func buildAllDirFromDB(t *Tree, records []state.FileRecord, seen map[string]bool
 					Name: fileName,
 					File: e.File, // share the same File pointer
 				})
+				t.noteFileTime(allDirPath, e.File.CreatedAt)
 				break
 			}
 		}
@@ -191,12 +192,16 @@ func ApplyHides(tree *Tree, hidden map[string]bool) *Tree {
 		}
 	}
 
-	// Sort entries.
-	for p := range filtered.dirs {
-		sort.Slice(filtered.dirs[p], func(i, j int) bool {
-			return filtered.dirs[p][i].Name < filtered.dirs[p][j].Name
-		})
+	// Recompute directory timestamps (hidden files may have held the max)
+	// and sort every directory's entries newest-first.
+	for dirPath, entries := range filtered.dirs {
+		for _, e := range entries {
+			if e.File != nil {
+				filtered.noteFileTime(dirPath, e.File.CreatedAt)
+			}
+		}
 	}
+	filtered.sortEntries()
 
 	return filtered
 }

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/iiieii/torbox-fuse-go/internal/metrics"
 	"github.com/iiieii/torbox-fuse-go/internal/state"
@@ -132,6 +133,11 @@ func (c *Catalog) Refresh(ctx context.Context) error {
 			contentKey := f.ContentKey()
 			filePath := dirPath + "/" + entry.Name
 
+			createdAt := ""
+			if !f.CreatedAt.IsZero() {
+				createdAt = f.CreatedAt.UTC().Format(time.RFC3339)
+			}
+
 			_, err := c.stateDB.AssignInode(contentKey, filePath)
 			if err != nil {
 				slog.Error("assign inode", "key", contentKey, "path", filePath, "err", err)
@@ -145,6 +151,7 @@ func (c *Catalog) Refresh(ctx context.Context) error {
 				FileID:       f.FileID,
 				Path:         filePath,
 				Size:         f.Size,
+				CreatedAt:    createdAt,
 			})
 		}
 	}
