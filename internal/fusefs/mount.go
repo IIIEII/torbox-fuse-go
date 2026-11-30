@@ -6,6 +6,7 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -28,7 +29,9 @@ func Mount(ctx context.Context, mountPath string, root *RootNode, cfg *config.Co
 		EntryTimeout:    &entryTimeout,
 		NegativeTimeout: &negTimeout,
 		MountOptions: fuse.MountOptions{
-			AllowOther:   true,
+			// allow_other requires root (or user_allow_other in /etc/fuse.conf);
+			// non-root mounts are only accessible to the mounting user anyway.
+			AllowOther:   os.Geteuid() == 0,
 			MaxReadAhead: 4 << 20, // 4 MiB
 			FsName:       "torbox-media-center",
 		},
