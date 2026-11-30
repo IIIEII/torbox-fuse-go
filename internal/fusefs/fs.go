@@ -9,6 +9,7 @@ import (
 	"path"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/hanwen/go-fuse/v2/fs"
 	"github.com/hanwen/go-fuse/v2/fuse"
@@ -79,6 +80,7 @@ func (r *RootNode) addCategoryDir(ctx context.Context, name, catalogPath string)
 		cat:      r.cat,
 		tbClient: r.tbClient,
 		root:     r,
+		mtime:    r.cat.Tree().DirTime(catalogPath),
 	}
 	child := r.NewPersistentInode(ctx, dirNode, fs.StableAttr{
 		Mode: syscall.S_IFDIR | 0755,
@@ -121,6 +123,7 @@ func (r *RootNode) addSubDirNode(ctx context.Context, parent *fs.Inode, name, ca
 		cat:      r.cat,
 		tbClient: r.tbClient,
 		root:     r,
+		mtime:    r.cat.Tree().DirTime(catalogPath),
 	}
 	child := parent.NewPersistentInode(ctx, dirNode, fs.StableAttr{
 		Mode: syscall.S_IFDIR | 0755,
@@ -154,6 +157,7 @@ func (r *RootNode) addFileNode(ctx context.Context, parent *fs.Inode, name, cata
 		fileKey:      contentKey,
 		permalinkURL: permalinkURL,
 		size:         uint64(f.Size),
+		createdAt:    f.CreatedAt,
 		streamer:     r.streamer,
 		cfg:          r.cfg,
 	}
@@ -332,6 +336,7 @@ func (r *RootNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrO
 	out.Uid = r.cfg.UID
 	out.Gid = r.cfg.GID
 	out.Nlink = 2
+	setAttrTimes(out, r.cat.Tree().DirTime("/"))
 	return 0
 }
 
@@ -374,6 +379,7 @@ type DirNode struct {
 	cat      *catalog.Catalog
 	tbClient *torbox.Client
 	root     *RootNode // back-reference for cross-directory hide propagation
+	mtime    time.Time // newest file creation time inside this directory
 }
 
 // Getattr returns directory attributes.
@@ -382,6 +388,7 @@ func (d *DirNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOu
 	out.Uid = d.cfg.UID
 	out.Gid = d.cfg.GID
 	out.Nlink = 2
+	setAttrTimes(out, d.mtime)
 	return 0
 }
 
@@ -580,6 +587,7 @@ type FileNode struct {
 	fileKey      string // content key passed to StreamReader
 	permalinkURL string // CDN permalink for this file
 	size         uint64
+	createdAt    time.Time // download creation time from TorBox
 	streamer     *stream.StreamReader
 	cfg          *config.Config
 }
@@ -593,6 +601,7 @@ func (f *FileNode) Getattr(ctx context.Context, fh fs.FileHandle, out *fuse.Attr
 	out.Nlink = 1
 	out.Blksize = 4096
 	out.Blocks = (f.size + 511) / 512
+	setAttrTimes(out, f.createdAt)
 	return 0
 }
 
@@ -752,4 +761,17 @@ func parseContentKey(key string) (kind catalog.DownloadKind, downloadID, fileID 
 		fileID = parts[2]
 	}
 	return
+}
+
+// setAttrTimes populates atime/mtime/ctime on a FUSE attribute response.
+// A zero t leaves the timestamps at the epoch.
+func setAttrTimes(out *fuse.AttrOut, t time.Time) {
+	if t.IsZero() {
+		return
+	}
+	sec := uint64(t.Unix())
+	nsec := uint32(t.Nanosecond())
+	out.Atime, out.Atimensec = sec, nsec
+	out.Mtime, out.Mtimensec = sec, nsec
+	out.Ctime, out.Ctimensec = sec, nsec
 }

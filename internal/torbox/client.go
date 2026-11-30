@@ -105,11 +105,13 @@ func (c *Client) ListDownloads(ctx context.Context, kind catalog.DownloadKind) (
 			if !item.Cached {
 				continue
 			}
+			createdAt, _ := time.Parse(time.RFC3339, item.CreatedAt)
 			dl := catalog.Download{
-				Kind: kind,
-				ID:   fmt.Sprintf("%.0f", item.ID),
-				Name: item.Name,
-				Hash: item.Hash,
+				Kind:      kind,
+				ID:        fmt.Sprintf("%.0f", item.ID),
+				Name:      item.Name,
+				Hash:      item.Hash,
+				CreatedAt: createdAt,
 			}
 			tags := extractTags(item.Tags)
 			for _, f := range item.Files {
@@ -120,6 +122,7 @@ func (c *Client) ListDownloads(ctx context.Context, kind catalog.DownloadKind) (
 					Name:         f.Name,
 					Size:         int64(f.Size),
 					MimeType:     f.MimeType,
+					CreatedAt:    createdAt,
 				}
 				shortName := f.ShortName
 				if shortName == "" {

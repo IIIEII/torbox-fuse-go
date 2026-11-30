@@ -2,6 +2,8 @@
 // TorBox cached files that are mounted as a local FUSE filesystem.
 package catalog
 
+import "time"
+
 // DownloadKind identifies the source of a download.
 type DownloadKind string
 
@@ -22,11 +24,12 @@ const (
 
 // Download represents a top-level TorBox download that contains one or more files.
 type Download struct {
-	Kind  DownloadKind
-	ID    string
-	Name  string
-	Hash  string
-	Files []File
+	Kind      DownloadKind
+	ID        string
+	Name      string
+	Hash      string
+	CreatedAt time.Time // when the download was created on TorBox; zero if unknown
+	Files     []File
 }
 
 // File represents a single file within a download.
@@ -38,6 +41,7 @@ type File struct {
 	Size         int64
 	MimeType     string
 	MediaType    MediaType
+	CreatedAt    time.Time // inherited from the parent download
 }
 
 // ContentKey returns a unique, stable identifier for a file within the

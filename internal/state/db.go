@@ -21,6 +21,7 @@ type FileRecord struct {
 	FileID       string
 	Path         string
 	Size         int64
+	CreatedAt    string // RFC3339 download creation time; empty if unknown
 }
 
 // DB wraps an SQLite connection for inode and file metadata persistence.
@@ -77,6 +78,7 @@ func initSchema(conn *sql.DB) error {
 		file_id       TEXT NOT NULL,
 		path          TEXT NOT NULL,
 		size          INTEGER NOT NULL,
+		created_at    TEXT NOT NULL DEFAULT '',
 		updated_at    TEXT NOT NULL
 	);
 	CREATE TABLE IF NOT EXISTS hidden_files (
@@ -87,6 +89,21 @@ func initSchema(conn *sql.DB) error {
 	`
 	if _, err := conn.Exec(schema); err != nil {
 		return fmt.Errorf("init schema: %w", err)
+	}
+
+	// Migrate existing databases: add created_at if the column is missing.
+	var colCount int
+	if err := conn.QueryRow(
+		`SELECT COUNT(*) FROM pragma_table_info('files') WHERE name = 'created_at'`,
+	).Scan(&colCount); err != nil {
+		return fmt.Errorf("check created_at column: %w", err)
+	}
+	if colCount == 0 {
+		if _, err := conn.Exec(
+			`ALTER TABLE files ADD COLUMN created_at TEXT NOT NULL DEFAULT ''`,
+		); err != nil {
+			return fmt.Errorf("migrate created_at column: %w", err)
+		}
 	}
 	return nil
 }
@@ -165,9 +182,17 @@ func (db *DB) UpsertFiles(files []FileRecord) error {
 	defer func() { _ = tx.Rollback() }()
 
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO files
-			(content_key, download_kind, download_id, file_id, path, size, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+		INSERT INTO files
+			(content_key, download_kind, download_id, file_id, path, size, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), ''), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+		ON CONFLICT(content_key) DO UPDATE SET
+			download_kind = excluded.download_kind,
+			download_id   = excluded.download_id,
+			file_id       = excluded.file_id,
+			path          = excluded.path,
+			size          = excluded.size,
+			created_at    = CASE WHEN excluded.created_at = '' THEN files.created_at ELSE excluded.created_at END,
+			updated_at    = excluded.updated_at
 	`)
 	if err != nil {
 		return fmt.Errorf("state: prepare upsert: %w", err)
@@ -177,7 +202,7 @@ func (db *DB) UpsertFiles(files []FileRecord) error {
 	for _, f := range files {
 		if _, err := stmt.Exec(
 			f.ContentKey, f.DownloadKind, f.DownloadID,
-			f.FileID, f.Path, f.Size,
+			f.FileID, f.Path, f.Size, f.CreatedAt,
 		); err != nil {
 			return fmt.Errorf("state: upsert file %q: %w", f.ContentKey, err)
 		}
@@ -227,9 +252,17 @@ func (db *DB) ReplaceFiles(files []FileRecord) (int, error) {
 
 	// Upsert current records into files table.
 	stmt, err := tx.Prepare(`
-		INSERT OR REPLACE INTO files
-			(content_key, download_kind, download_id, file_id, path, size, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+		INSERT INTO files
+			(content_key, download_kind, download_id, file_id, path, size, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), ''), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+		ON CONFLICT(content_key) DO UPDATE SET
+			download_kind = excluded.download_kind,
+			download_id   = excluded.download_id,
+			file_id       = excluded.file_id,
+			path          = excluded.path,
+			size          = excluded.size,
+			created_at    = CASE WHEN excluded.created_at = '' THEN files.created_at ELSE excluded.created_at END,
+			updated_at    = excluded.updated_at
 	`)
 	if err != nil {
 		return 0, fmt.Errorf("state: prepare upsert: %w", err)
@@ -239,7 +272,7 @@ func (db *DB) ReplaceFiles(files []FileRecord) (int, error) {
 	for _, f := range files {
 		if _, err := stmt.Exec(
 			f.ContentKey, f.DownloadKind, f.DownloadID,
-			f.FileID, f.Path, f.Size,
+			f.FileID, f.Path, f.Size, f.CreatedAt,
 		); err != nil {
 			return 0, fmt.Errorf("state: upsert file %q: %w", f.ContentKey, err)
 		}
@@ -293,10 +326,10 @@ func (db *DB) ReplaceFiles(files []FileRecord) (int, error) {
 func (db *DB) LookupFile(contentKey string) (*FileRecord, error) {
 	var f FileRecord
 	err := db.conn.QueryRow(
-		`SELECT content_key, download_kind, download_id, file_id, path, size
+		`SELECT content_key, download_kind, download_id, file_id, path, size, created_at
 		 FROM files WHERE content_key = ?`, contentKey,
 	).Scan(&f.ContentKey, &f.DownloadKind, &f.DownloadID,
-		&f.FileID, &f.Path, &f.Size)
+		&f.FileID, &f.Path, &f.Size, &f.CreatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -310,7 +343,7 @@ func (db *DB) LookupFile(contentKey string) (*FileRecord, error) {
 // Returns an empty slice (not error) if no records exist.
 func (db *DB) ListFiles() ([]FileRecord, error) {
 	rows, err := db.conn.Query(
-		`SELECT content_key, download_kind, download_id, file_id, path, size FROM files`,
+		`SELECT content_key, download_kind, download_id, file_id, path, size, created_at FROM files`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("state: list files: %w", err)
@@ -321,7 +354,7 @@ func (db *DB) ListFiles() ([]FileRecord, error) {
 	for rows.Next() {
 		var f FileRecord
 		if err := rows.Scan(&f.ContentKey, &f.DownloadKind, &f.DownloadID,
-			&f.FileID, &f.Path, &f.Size); err != nil {
+			&f.FileID, &f.Path, &f.Size, &f.CreatedAt); err != nil {
 			return nil, fmt.Errorf("state: scan file: %w", err)
 		}
 		files = append(files, f)
@@ -400,7 +433,7 @@ func (db *DB) IsDownloadFullyHidden(downloadKind, downloadID string) (bool, erro
 // ListHiddenFiles returns all file records that are currently hidden.
 func (db *DB) ListHiddenFiles() ([]FileRecord, error) {
 	rows, err := db.conn.Query(`
-		SELECT f.content_key, f.download_kind, f.download_id, f.file_id, f.path, f.size
+		SELECT f.content_key, f.download_kind, f.download_id, f.file_id, f.path, f.size, f.created_at
 		FROM files f
 		JOIN hidden_files h ON f.content_key = h.content_key
 		ORDER BY h.hidden_at DESC
@@ -414,7 +447,7 @@ func (db *DB) ListHiddenFiles() ([]FileRecord, error) {
 	for rows.Next() {
 		var f FileRecord
 		if err := rows.Scan(&f.ContentKey, &f.DownloadKind, &f.DownloadID,
-			&f.FileID, &f.Path, &f.Size); err != nil {
+			&f.FileID, &f.Path, &f.Size, &f.CreatedAt); err != nil {
 			return nil, fmt.Errorf("state: scan hidden file: %w", err)
 		}
 		files = append(files, f)

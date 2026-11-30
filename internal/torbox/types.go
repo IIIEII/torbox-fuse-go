@@ -5,12 +5,13 @@ type apiListResponse struct {
 }
 
 type apiDownloadItem struct {
-	ID     float64       `json:"id"`
-	Hash   string        `json:"hash"`
-	Name   string        `json:"name"`
-	Cached bool          `json:"cached"`
-	Files  []apiFileItem `json:"files"`
-	Tags   interface{}   `json:"tags"`
+	ID        float64       `json:"id"`
+	Hash      string        `json:"hash"`
+	Name      string        `json:"name"`
+	Cached    bool          `json:"cached"`
+	CreatedAt string        `json:"created_at"`
+	Files     []apiFileItem `json:"files"`
+	Tags      interface{}   `json:"tags"`
 }
 
 type apiFileItem struct {
