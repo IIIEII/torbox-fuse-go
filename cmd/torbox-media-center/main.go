@@ -177,8 +177,16 @@ func main() {
 	// Wait for periodic refresh goroutine to finish.
 	<-refreshDone
 
-	// Wait for FUSE mount goroutine to finish (it will unmount via context cancellation).
-	<-mountErr
+	// Wait for FUSE mount goroutine, bounded: with files still open (e.g. a
+	// media player), the kernel keeps the FUSE connection alive even after a
+	// lazy unmount, so server.Wait() may never return. The lazy unmount in
+	// fusefs.Mount already detached the mountpoint, so exiting is clean —
+	// process exit closes the /dev/fuse fd and the kernel drops the rest.
+	select {
+	case <-mountErr:
+	case <-time.After(5 * time.Second):
+		slog.Warn("timed out waiting for FUSE shutdown, exiting anyway")
+	}
 
 	slog.Info("torbox-media-center stopped")
 }
