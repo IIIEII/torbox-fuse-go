@@ -6,6 +6,7 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"os/exec"
 	"runtime"
 	"strings"
 	"time"
@@ -58,11 +59,40 @@ func Mount(ctx context.Context, mountPath string, root *RootNode, cfg *config.Co
 
 	go func() {
 		<-ctx.Done()
-		_ = server.Unmount()
+		if err := server.Unmount(); err != nil {
+			// EBUSY when a media player holds files open: fusermount -u
+			// fails and nothing would ever unmount again, hanging shutdown
+			// forever. Lazy unmount detaches immediately even with open
+			// files, so no stale mount is left behind.
+			slog.Warn("graceful unmount failed, falling back to lazy unmount", "err", err)
+			lazyUnmount(mountPath)
+		}
 	}()
 
 	server.Wait()
 	return nil
+}
+
+// lazyUnmount force-detaches mountPath from the namespace. Best-effort:
+// a failure is logged, not fatal, because shutdown proceeds regardless.
+func lazyUnmount(mountPath string) {
+	if runtime.GOOS == "darwin" {
+		if err := exec.Command("umount", mountPath).Run(); err != nil {
+			slog.Warn("lazy unmount failed", "path", mountPath, "err", err)
+		}
+		return
+	}
+	for _, bin := range []string{"fusermount3", "fusermount"} {
+		path, err := exec.LookPath(bin)
+		if err != nil {
+			continue
+		}
+		if err := exec.Command(path, "-uz", mountPath).Run(); err != nil {
+			slog.Warn("lazy unmount failed", "path", mountPath, "err", err)
+		}
+		return
+	}
+	slog.Warn("lazy unmount: no fusermount binary found", "path", mountPath)
 }
 
 // suppressWriter is an io.Writer that drops lines containing

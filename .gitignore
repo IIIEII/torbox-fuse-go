@@ -27,3 +27,6 @@ docs/
 
 # Claude Code
 /.claude/
+
+# FUSE mountpoint (runtime)
+/mnt/
