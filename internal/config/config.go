@@ -28,6 +28,7 @@ type Config struct {
 	DashboardPassword      string
 	AllDirEnabled          bool
 	Writable               bool // enable delete operations (hide files + delete from TorBox)
+	AllowOther             bool // FUSE allow_other; non-root needs user_allow_other in /etc/fuse.conf
 	UID                    uint32
 	GID                    uint32
 }
@@ -111,6 +112,7 @@ func Load() (*Config, error) {
 		DashboardPassword:      env("DASHBOARD_PASSWORD", ""),
 		AllDirEnabled:          envBool("FUSE_ALL_DIR_ENABLED", false),
 		Writable:               envBool("FUSE_WRITABLE", false),
+		AllowOther:             envBool("FUSE_ALLOW_OTHER", true),
 		UID:                    uint32(os.Getuid()),
 		GID:                    uint32(os.Getgid()),
 	}, nil
