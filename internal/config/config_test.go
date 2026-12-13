@@ -154,3 +154,31 @@ func TestConfigWritable(t *testing.T) {
 		}
 	})
 }
+
+func TestConfigAllowOther(t *testing.T) {
+	os.Clearenv()
+	os.Setenv("TORBOX_API_KEY", "key")
+
+	t.Run("on by default", func(t *testing.T) {
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if !cfg.AllowOther {
+			t.Error("AllowOther = false, want true by default")
+		}
+	})
+
+	for _, v := range []string{"true", "false"} {
+		t.Run("override "+v, func(t *testing.T) {
+			os.Setenv("FUSE_ALLOW_OTHER", v)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load() error: %v", err)
+			}
+			if want := v == "true"; cfg.AllowOther != want {
+				t.Errorf("AllowOther = %v, want %v", cfg.AllowOther, want)
+			}
+		})
+	}
+}

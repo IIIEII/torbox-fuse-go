@@ -28,7 +28,7 @@ func Mount(ctx context.Context, mountPath string, root *RootNode, cfg *config.Co
 		EntryTimeout:    &entryTimeout,
 		NegativeTimeout: &negTimeout,
 		MountOptions: fuse.MountOptions{
-			AllowOther:   true,
+			AllowOther:   cfg.AllowOther,
 			MaxReadAhead: 4 << 20, // 4 MiB
 			FsName:       "torbox-media-center",
 		},

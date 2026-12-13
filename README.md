@@ -76,6 +76,7 @@ All settings are environment variables:
 | `FUSE_CDN_URL_CACHE_TTL_SEC` | `300` | How long to cache CDN download URLs (seconds) |
 | `FUSE_ATTR_TIMEOUT_SEC` | `1` | Kernel attribute cache timeout (seconds) |
 | `FUSE_ENTRY_TIMEOUT_SEC` | `1` | Kernel directory entry cache timeout (seconds) |
+| `FUSE_ALLOW_OTHER` | `true` | Allow other users (e.g. Plex) to access the mount. Non-root users need `user_allow_other` in `/etc/fuse.conf`, or set this to `false` |
 | `CATALOG_REFRESH_INTERVAL` | `3h` | How often to refresh the file catalog |
 | `METRICS_LISTEN_ADDR` | `127.0.0.1:9080` | Address for the metrics and control server |
 | `DASHBOARD_ENABLED` | `true` | Enable the built-in web dashboard |
